@@ -15,17 +15,11 @@ hypervisor-based isolation. It is configured via a `.wsb` XML file.
 - **Enable `<VGpu>Disable</VGpu>`** unless GPU acceleration is explicitly
   required. Reduces attack surface.
 - **Map folders read-only** via `<MappedFolders><MappedFolder><ReadOnly>true</ReadOnly>`.
-  Never map host folders writable unless the workload requires output and
-  the path is scoped.
+  See [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts) for exceptions requiring writes.
 - **Use `<LogonCommand>`** for deterministic initialization; do not rely on
   manual setup.
-- **Networking:** Enabled by default. `Default` connects the sandbox to a
-  host-created virtual switch (Hyper-V default switch, NAT) with outbound
-  internet access; treat it as **host-equivalent** egress. Set
-  `<Networking>Disable</Networking>` to remove all networking (fully
-  offline). No `.wsb` element restricts egress to specific destinations
-  while keeping networking enabled.
-- **No persistent state:** Sandbox is destroyed on close. No cleanup needed.
+- **Networking:** Use `<Networking>Disable</Networking>` for offline workloads.
+  Do not treat `Default` as an egress restriction.
 - **No nested virtualization:** `<EnableNestedVirtualization>false</EnableNestedVirtualization>`
   (default) unless approved.
 
@@ -34,7 +28,7 @@ hypervisor-based isolation. It is configured via a `.wsb` XML file.
 ```xml
 <Configuration>
   <VGpu>Disable</VGpu>
-  <Networking>Default</Networking>     <!-- or Disable to disable all networking -->
+  <Networking>Disable</Networking>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>C:\path\to\workspace</HostFolder>
@@ -132,7 +126,8 @@ cannot change the virtual switch type or host firewall/NAT rules.
   service account.
 - **Alternative:** Enhanced Session Mode (RDP-based) for file copy; disable
   unless needed (`Set-VM -EnhancedSessionTransportType HvSocket`).
-- **Never** use host drive pass-through or whole-profile mapping.
+- **Never** use host drive pass-through or whole-profile mapping — see
+  [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts).
 - **Guest-to-host:** No direct filesystem access unless SMB/share configured.
 
 ### Identity and Privilege
@@ -144,8 +139,7 @@ cannot change the virtual switch type or host firewall/NAT rules.
   commands as host admin.
 - Inside the guest: run workload as non-admin user. Use Group Policy to
   restrict local admin rights.
-- Credentials: Use Windows Credential Guard (VBS) inside the guest.
-  Do not store host credentials in the VM.
+- Credentials: Use Windows Credential Guard (VBS) inside the guest where configured.
 
 ### Preflight Checks (Host)
 
@@ -166,7 +160,7 @@ cannot change the virtual switch type or host firewall/NAT rules.
 - [ ] Workload runs as non-admin user
 - [ ] Windows Defender Application Control / AppLocker configured
 - [ ] Credential Guard (VBS) enabled
-- [ ] No host authentication tokens, certificate stores, or `.git` exposed
+- [ ] Check [Git protection](filesystem-git-caches.md#git-protection) and [credential boundaries](../SKILL.md#mandatory-boundaries).
 - [ ] Network: only authorized switch reachable; test `Test-NetConnection`
 - [ ] SMB share (if used): read-only, scoped, dedicated account
 
@@ -178,24 +172,28 @@ Hyper-V isolated containers run each container in a lightweight utility VM.
 - **Prefer Hyper-V isolation** (`--isolation=hyperv`) for stronger boundary.
 - Process-isolated containers share the host kernel; not a security boundary
   for untrusted code.
-- Apply container sandbox rules inside the guest. The Hyper-V VM's virtual
-  switch governs all container egress.
-- Use `hcn` (Host Compute Network) API for programmatic network policy;
-  host-side nftables/Windows Filtering Platform enforces it.
+- Check the guest container network and the Hyper-V virtual switch separately.
 
 ## Cleanup
 
-- Windows Sandbox: automatic on close. No action needed.
-- Hyper-V VM: `Remove-VM -Name <name> -Force` removes VM, checkpoints,
-  and differencing disks. Remove only task-created VMs, switches, NATs.
-- Do not run broad `Get-VM | Remove-VM` or `Remove-VMSwitch` against
-  shared infrastructure.
+Windows Sandbox discards guest state on close, not writes to mapped host folders.
+For Hyper-V, follow [Caches and outputs](filesystem-git-caches.md#caches-outputs) and track VM registrations,
+disks, switches, and NAT objects separately.
+
+## Targeted Read-Only Inspection
+
+For the named Windows Sandbox `.wsb` file, compare mapped-folder access,
+networking, and redirection with the approved settings. For the named Hyper-V
+VM, check attached media, the assigned virtual switch, integration services,
+and access to any specific share it uses. Do not start a guest or probe
+connectivity as part of this review. Configuration is not proof of enforcement.
 
 ## Sources
 
-- [Windows Sandbox Configuration](https://github.com/microsoft/windows-sandbox/blob/master/_autodocs/configuration.md)
+- [Windows Sandbox Configuration](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file)
 - [Windows Sandbox .wsb Schema](https://github.com/microsoft/windows-sandbox/blob/master/Folding%20In%20Sandbox/install_folding_sandbox_on_host.ps1)
 - [Hyper-V PowerShell Module](https://learn.microsoft.com/en-us/powershell/module/hyper-v/)
 - [Host Compute Service (HCS) Overview](https://learn.microsoft.com/en-us/virtualization/api/hcs/overview)
 - [Host Compute Network (HCN) API](https://learn.microsoft.com/en-us/virtualization/api/hcn/reference/hcnquerynetworkproperties)
 - [Windows Hypervisor Platform](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvgetcapability)
+- [VM guest images](vm-guest-images.md)

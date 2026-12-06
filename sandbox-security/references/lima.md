@@ -13,31 +13,27 @@ using Lima as a sandbox boundary.
   `mapped-xattr`/`mapped-file` for UID/GID mapping. Avoid `passthrough`
   (requires root).
 - Mount only explicitly required paths via `mounts:` list. An empty list
-  (`mounts: []`) still mounts `~` writable unless `--mount-none` is used.
-- Select network mode per task: `user-v2` (SLIRP user-mode, NAT egress, no
-  direct host access), `shared` (NAT with port forwarding), `host` (isolated
-  bridge, host-only, no internet), or `bridged` (external bridge, requires
-  operator approval).
-- **Prefer `host` mode** when internet egress must be blocked (host-enforced
-  iptables REJECT). `user-v2` and `shared` enable NAT egress; `bridged`
-  exposes the guest to the LAN.
+  (`mounts: []`) declares no mounts in the user config, but a template or
+  default may still supply a home share; start with `--mount-none` and verify
+  effective mounts — see [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts).
 - Use `rosetta: false` unless x86_64 emulation on Apple Silicon is explicitly
   required.
 - Enable `firmware: "uefi"` for Secure Boot path when available.
 - Set `containerd: {system: false}` to run containerd rootless inside the VM.
+- **krunkit + virtiofs read-only caveat:** When `vmType: "krunkit"` and
+  `mountType: "virtiofs"`, virtiofs mounts cannot be enforced to be read-only,
+  even when `writable: false` is set, as the guest may remount them in writable
+  mode. If read-only enforcement is required, the share must be independently
+  enforced read-only at the host boundary, or use no live share and staged
+  inputs. Container-layer read-only rootfs and unverified alternatives are not
+  substitutes for host share protection.
 
-## Network Mode Comparison
+## Networking
 
-| Mode | Host Access | Egress | Ingress | Privilege Required | Use Case |
-|------|-------------|--------|---------|-------------------|----------|
-| `user-v2` | No direct (port forwards only) | Yes (NAT) | Explicit port forwards only | None | General user-mode (NAT egress) |
-| `shared` | Yes (via gateway) | Yes (NAT) | Port forwards | None (socket_vmnet on macOS) | General container workloads |
-| `host` | Host only (INPUT) | No (REJECT) | Host services only | Root (iptables via `lima-privileged-net`) | Host-service integration, no internet |
-| `bridged` | LAN | Yes | LAN | Root + host bridge | Operator-approved only |
-
-**Critical:** The `host` mode inserts host-enforced iptables `REJECT` rules
-on the FORWARD chain for the bridge. A root user **inside the guest cannot
-remove these rules**. This provides host-controlled egress isolation.
+Check the approved configuration against the upstream managed-network
+documentation for the host and Lima version. Verify effective guest routes,
+host reachability, and automatic port forwards as applicable; a network
+label is not evidence of egress denial.
 
 ## Mount Configuration
 
@@ -64,15 +60,13 @@ mounts:
 
 ```yaml
 # ~/.lima/_templates/sandbox.yaml
-vmType: "qemu"           # or "vz" on macOS 13+, "krunkit" on ARM macOS 13+
+vmType: "qemu"           # or "vz" on macOS 13+; "krunkit" per linked upstream prerequisites (Apple Silicon)
 arch: "x86_64"
 cpus: 2
 memory: "2GiB"
 disk: "20GiB"
 mountType: "9p"
-mounts: []               # empty + --mount-none at start = no host mounts
-networks:
-- lima: user-v2          # user-mode SLIRP, NAT egress; no direct host access
+mounts: []               # no mounts declared here; templates may add a home share, so start with --mount-none and verify effective mounts
 containerd:
   system: false          # rootless containerd
 firmware: "uefi"
@@ -91,9 +85,7 @@ limactl start --mount-none template://sandbox
 
 ## Identity and Privilege
 
-- The VM runs as the host user (no root required for `user-v2`, `shared`).
-- `lima-privileged-net` (for `host`/`bridged` modes) runs via sudo; the
-  sudoers rule is installed at `/etc/sudoers.d/lima`. Do not broaden it.
+- Do not broaden existing `lima-privileged-net` sudo authorization.
 - Inside the VM, the default user is `lima` (UID 1000). Run workloads as
   a dedicated non-root user, not as `lima`.
 - SSH access: `lima shell` uses an SSH key pair generated per instance.
@@ -104,35 +96,42 @@ limactl start --mount-none template://sandbox
 - [ ] Lima version ≥ 0.13 (default `securityModel: "none"`)
 - [ ] `--mount-none` honored by the template
 - [ ] Network mode selected matches authorized profile
-- [ ] `mounts` list contains only required paths, `writable: false` default
+- [ ] Effective `mounts` match [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts)
 - [ ] `containerd.system: false` (rootless inside VM)
 - [ ] No `rosetta: true` unless explicitly required
 - [ ] `firmware: "uefi"` when available
-- [ ] `provision` scripts reviewed; no credential injection
+- [ ] `provision` scripts reviewed
 
 ## Preflight Checks (Guest)
 
 - [ ] Guest user for workload is non-root (not `lima`, not `root`)
 - [ ] Container runtime (containerd/Docker/Podman) runs rootless
-- [ ] No host authentication sockets or credential stores mounted
-- [ ] `.git` directories not exposed (use `--mount-none` or explicit mounts)
-- [ ] Network mode effective: `limactl show-ssh <instance>` shows correct mode
+- [ ] Check [Git protection](filesystem-git-caches.md#git-protection) and [credential boundaries](../SKILL.md#mandatory-boundaries).
 
 ## Container-in-VM
 
 Lima VMs are commonly used to run Docker, Podman, containerd, or Kubernetes.
 The container isolation boundary is **inside** the Lima VM. Apply the
-container sandbox rules (linux-containers.md) inside the guest. The VM's
-network mode (`user-v2`, `host`, etc.) governs all container egress/ingress;
-container CNI plugins cannot bypass the host-enforced bridge/iptables rules.
+[container sandbox rules](linux-containers.md) inside the guest; verify
+the guest and host network boundaries separately.
 
 ## Cleanup
 
-- `limactl delete <instance>` removes the VM, disks, and SSH keys.
-- `limactl delete --purge <instance>` also removes the instance directory.
-- Network daemons (`lima-guestagent`, `socket_vmnet`, `lima-privileged-net`)
-  stop automatically when the last instance using them stops.
-- Do not run `limactl prune` or broad disk cleanup against shared storage.
+Use the instance lifecycle (`limactl delete <instance>`) subject to
+[Caches and outputs](filesystem-git-caches.md#caches-outputs).
+
+## Targeted Read-Only Inspection
+
+Check that the exact approved instance is registered locally, without
+starting it, using the [Lima list reference](https://lima-vm.io/docs/reference/limactl_list/):
+
+```sh
+limactl list --quiet -- "${LIMA_INSTANCE:?Set the approved instance name}"
+```
+
+This returns only the instance name; it says nothing about guest state or
+isolation. For that named instance, compare effective host shares and network
+settings with the approved launch record, including inherited defaults.
 
 ## Sources
 
@@ -140,3 +139,5 @@ container CNI plugins cannot bypass the host-enforced bridge/iptables rules.
 - [Lima Managed Networks](https://github.com/lima-vm/lima/blob/master/website/content/en/docs/config/network/managed/linux.md)
 - [Lima Host-side iptables for host-mode](https://github.com/lima-vm/lima/blob/master/cmd/lima-privileged-net/network_linux.go)
 - [Lima Isolated Instance Example](https://github.com/lima-vm/lima/blob/master/website/content/en/docs/examples/ai.md)
+- [Lima krunkit VM Type - read-only virtiofs caveat](https://lima-vm.io/docs/config/vmtype/krunkit/)
+- [VM guest images](vm-guest-images.md)

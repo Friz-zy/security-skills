@@ -9,7 +9,8 @@ a runtime solely for the task.
 - Apply the same Linux capability, privilege, mount, and network controls
   inside the existing VM.
 - Scope native host file sharing to the required workspace. A VM does
-  not make a mounted home directory or credential socket safe.
+  not make a mounted home directory or credential socket safe — see
+  [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts).
 - Use the Linux container user's IDs and the runtime's existing mapping.
   Do not assume macOS UID/GID values behave like native Linux bind mounts.
 - Use the inspected local image ID and prevent implicit image pulls.
@@ -60,9 +61,9 @@ docker run --rm `
   $SandboxImageId -c 'id; pwd'
 ```
 
-- Do not mount an entire Windows drive or user profile.
-- Keep credentials, Docker/Podman control endpoints, and authentication
-  sockets outside the workload, including host services exposed by the VM.
+- Apply [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts), [Git protection](filesystem-git-caches.md#git-protection),
+  and [credential boundaries](../SKILL.md#mandatory-boundaries) to paths and
+  services exposed through the desktop VM as well as container mounts.
 - Keep offline execution offline; Desktop networking and host forwarding
   are not equivalent to a destination-restricted fetch profile.
 
@@ -76,8 +77,20 @@ docker run --rm `
   Use an existing operator-approved Windows isolation profile; do not
   claim these Linux templates enforce equivalent controls there.
 
+## Targeted Read-Only Inspection
+
+Check host shares and forwarding for the named desktop VM or WSL2
+distribution in the approved settings. Separately compare the named
+container's mounts, network mode, and privilege settings with its launch
+record. Use the [filtered container checks](linux-containers.md#targeted-read-only-inspection)
+in the approved context where applicable. Neither layer establishes the
+other's isolation.
+
 ## Sources
 
 - [Docker Desktop WSL2 backend](https://docs.docker.com/desktop/features/wsl/)
 - [Podman Machine](https://docs.podman.io/en/stable/markdown/podman-machine.1.html)
 - [Docker bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
+- [Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
+- [Podman container inspect](https://docs.podman.io/en/stable/markdown/podman-container-inspect.1.html)
+- [Podman machine inspect](https://docs.podman.io/en/stable/markdown/podman-machine-inspect.1.html)

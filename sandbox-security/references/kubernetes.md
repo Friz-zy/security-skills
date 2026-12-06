@@ -18,7 +18,8 @@ cluster security policy or access to production resources.
   and preserve seccomp/AppArmor/SELinux enforcement.
 - Disable automatic service-account token mounting. Use no hostPath,
   host devices, host PID/IPC/network namespaces, runtime socket, or unnecessary secrets.
-- Use task-scoped PVC/emptyDir storage; protect exposed Git metadata.
+- Use task-scoped PVC/emptyDir storage; apply [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts)
+  and [Git protection](filesystem-git-caches.md#git-protection) to mounted inputs.
 - Use existing namespace limits, quotas, and network controls. A manifest
   alone is not evidence that the CNI enforces network restrictions.
 
@@ -86,7 +87,7 @@ spec:
 ```
 
 Use the authorized create workflow for `generateName`, record the returned
-Job identity, and clean up only that Job and its task-created storage.
+Job identity for targeted cleanup under [Caches and outputs](filesystem-git-caches.md#caches-outputs).
 
 ## Network Mode
 
@@ -116,7 +117,16 @@ configuration instead of auditing the CNI for every Job. Use a configured
 fetch profile for necessary egress; keep later execution offline when possible.
 
 Image pulls are performed by the node/runtime and are separate from Pod
-egress. Use approved registry credentials at that layer, not in the workload.
+egress. Apply [Private registries](private-registries.md) at the image-pull layer.
+
+## Targeted Read-Only Inspection
+
+In the approved context and namespace, compare the named Job and admitted
+Pod with the launch record. Check only necessary security, mount, service
+account, and runtime settings for the relevant containers, including init
+containers. For the named policy, check that it selects the Pod and use
+trusted evidence that the CNI enforces it. Do not list the namespace, read
+Secret objects, or execute in the Pod as part of this review.
 
 ## Sources
 
@@ -124,3 +134,4 @@ egress. Use approved registry credentials at that layer, not in the workload.
 - [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 - [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 - [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+- [kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/)

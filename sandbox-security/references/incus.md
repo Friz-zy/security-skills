@@ -72,7 +72,7 @@ incus config device override <instance> eth0 security.mac_filtering=true
   UID/GID mapping on block-backed mounts.
 - Use `fs` devices (virtio-fs / 9p) for VM file sharing with
   `security.mapped=true` (UID/GID mapping).
-- **Mount only required paths.** Never mount host `/`, `/home`, or `.git`.
+- Apply [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts) and [Git protection](filesystem-git-caches.md#git-protection) to disk devices.
 - Set `readonly: true` on devices when the workload must not write.
 - Use instance-specific `security.idmap.isolated` to prevent UID/GID
   overlap across instances.
@@ -84,7 +84,7 @@ incus config device override <instance> eth0 security.mac_filtering=true
 - VMs: QEMU runs as `incus` user (or configured daemon user). Guest kernel
   runs in its own PID/net namespace.
 - Incus daemon runs as root; REST API over Unix socket (`/var/lib/incus/unix.socket`)
-  or TLS. **Keep management socket/credentials outside the workload.**
+  or TLS. Apply [credential and socket boundaries](../SKILL.md#mandatory-boundaries) to this management plane.
 - Use `incus config trust add` for client certificates; do not use the
   daemon's root token for workload tasks.
 
@@ -104,7 +104,6 @@ incus config device override <instance> eth0 security.mac_filtering=true
 ## Preflight Checks (Guest - Container)
 
 - [ ] Workload runs as non-root user
-- [ ] No host authentication sockets, credential stores, or `.git` mounted
 - [ ] Container `security.privileged` is false (verify: `incus config get <instance> security.privileged`)
 - [ ] Capability set empty (verify: `incus config get <instance> security.syscalls`)
 
@@ -126,11 +125,15 @@ container traffic at the host level; container CNI cannot bypass them.
 
 ## Cleanup
 
-- `incus delete <instance>` removes instance, root disk, and NICs.
-- `incus delete --force <instance>` for stopped instances.
-- Remove only task-created instances, profiles, images, and storage volumes.
-- Do not run `incus storage volume prune` or broad cleanup against shared
-  storage pools.
+Use the instance lifecycle (`incus delete <instance>`) subject to
+[Caches and outputs](filesystem-git-caches.md#caches-outputs), including for profiles and storage volumes.
+
+## Targeted Read-Only Inspection
+
+For the named instance in the approved project, check its recorded local
+image identity and effective privilege, mount, and NIC settings. Include
+relevant profile inheritance and instance overrides without dumping either
+configuration. Use separate trusted evidence for runtime enforcement.
 
 ## Sources
 
@@ -139,3 +142,4 @@ container traffic at the host level; container CNI cannot bypass them.
 - [Incus Routed NIC Security](https://github.com/lxc/incus/blob/main/doc/explanation/security.md#routed-nic-security)
 - [Incus Container NIC veth vs VM TAP](https://github.com/lxc/incus/blob/main/internal/server/device/nic_bridged.go)
 - [Incus Override NIC Security](https://github.com/lxc/incus/blob/main/doc/explanation/security.md#override-bridged-nic-security-settings-per-instance)
+- [VM guest images](vm-guest-images.md)

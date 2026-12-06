@@ -49,7 +49,7 @@ general network access.
 - `security_model=mapped-xattr` or `mapped-file` provides UID/GID mapping
   without requiring root. `passthrough` requires root and is not recommended.
 - Mount only required paths. Never expose the host root or an entire home
-  directory.
+  directory — see [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts).
 - Set `readonly` on the virtfs mount when the guest must not write back.
 
 ## Identity and Privilege
@@ -74,8 +74,7 @@ general network access.
 
 - [ ] Kernel command line includes `console=hvc0` (virtconsole) or `console=ttyS0`
 - [ ] Guest runs as non-root user for workload
-- [ ] No host authentication sockets, credential stores, or `.git` directories
-  mounted
+- [ ] Check [Git protection](filesystem-git-caches.md#git-protection) and [credential boundaries](../SKILL.md#mandatory-boundaries).
 - [ ] Virtio drivers loaded (virtio_net, virtio_blk, virtio_console)
 
 ## Container-in-VM
@@ -88,13 +87,19 @@ restrict container egress; configure container network policy independently.
 
 ## Cleanup
 
-- Remove only task-created disk images, snapshots, and TAP interfaces.
-- Do not run broad `virsh`/`qemu-img` cleanup against shared storage pools.
-- Release fd-passed file descriptors and cgroup assignments on exit.
+Release launcher-owned file descriptors and cgroup assignments on exit.
+Apply [Caches and outputs](filesystem-git-caches.md#caches-outputs) to disks, snapshots, and TAP interfaces.
+
+## Targeted Read-Only Inspection
+
+For the named VM, review the relevant launcher or manager settings for
+boot media, process isolation, devices, host shares, NICs, and forwarding.
+Use only evidence tied to that VM. Configured settings do not establish
+guest enforcement or effective egress denial.
 
 ## Sources
 
 - [QEMU Security Documentation](https://github.com/qemu/qemu/blob/master/docs/system/security.rst)
 - [QEMU User-mode Networking](https://github.com/qemu/qemu/blob/master/qemu-options.hx)
 - [QEMU microvm Machine Type](https://github.com/qemu/qemu/blob/master/docs/system/i386/microvm.rst)
-- [QEMU virtio-fs](https://github.com/qemu/qemu/blob/master/docs/virtio-fs.rst)
+- [VM guest images](vm-guest-images.md)

@@ -16,18 +16,19 @@ tampering evidence retain their applicable dependency and deployment checks.
    that ID for the run with `--pull=never`. Do not re-resolve or pull after review.
 5. Reuse the approved mounts/privileges/network boundary for that workload.
 
-Examples of limited identity inspection:
+## Targeted Read-Only Inspection
+
+Use one exact, already-present reference on the approved runtime. These
+queries return the local image ID, not the registry manifest digest. If the
+reference is missing, stop; do not pull it as part of inspection.
 
 ```sh
-podman image inspect --format 'id={{.Id}} user={{.User}} digests={{.RepoDigests}}' "$SANDBOX_IMAGE_REF"
+podman image inspect --format '{{.Id}}' "$SANDBOX_IMAGE_REF"
+docker image inspect --format '{{.Id}}' "$SANDBOX_IMAGE_REF"
 ```
 
-```sh
-docker image inspect --format 'id={{.Id}} user={{.Config.User}} digests={{.RepoDigests}}' "$SANDBOX_IMAGE_REF"
-```
-
-Copy the inspected local ID into `SANDBOX_IMAGE_ID`, or capture only that
-field with the runtime's supported structured interface.
+Copy the inspected local ID into `SANDBOX_IMAGE_ID`. This identifies the
+candidate only; it does not verify its provenance or runtime isolation.
 
 ## Evidence Limits
 
@@ -51,4 +52,3 @@ field with the runtime's supported structured interface.
 
 - [Podman image inspect](https://docs.podman.io/en/stable/markdown/podman-image-inspect.1.html)
 - [Docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/)
-- [OCI image specification](https://github.com/opencontainers/image-spec)

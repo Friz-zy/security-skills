@@ -8,7 +8,7 @@ not a recipe to harden an arbitrary Firecracker invocation.
 
 - **Always run Firecracker through the `jailer` binary** from the same release.
   The jailer establishes the defense-in-depth process boundary: chroot, cgroups,
-  namespaces, seccomp, and uid/gid drop.
+  namespaces, and uid/gid drop.
 - Run the jailer as root (required for `mknod` of `/dev/kvm`, `/dev/net/tun`,
   `/dev/urandom`, `/dev/userfaultfd` inside the chroot), but the jailed
   Firecracker process runs as the specified unprivileged `--uid`/`--gid`.
@@ -16,7 +16,10 @@ not a recipe to harden an arbitrary Firecracker invocation.
 - Use `--netns` to place the microVM in a dedicated network namespace.
 - Use `--cgroup`/`--parent-cgroup` to enforce CPU, memory, and I/O limits.
 - Use `--chroot-base-dir` to restrict the filesystem view.
-- The jailer installs seccomp filters automatically; do not disable them.
+- Preserve Firecracker's seccomp filters.
+- Do not inject runtime credentials into the microVM image or jailer
+  configuration, and do not embed private credentials in any artifact; use
+  scoped credential binding outside the VM boundary.
 - Use a statically linked Firecracker binary matching the jailer version.
 
 ## Jailer Invocation Template
@@ -26,55 +29,30 @@ jailer --id <unique-vm-id> \
        --exec-file /path/to/firecracker \
        --uid <non-root-uid> \
        --gid <non-root-gid> \
-       --cgroup <cgroup-path> \
+       --cgroup-version 2 \
+       --cgroup <controller-file=value> \
        --parent-cgroup <parent-cgroup> \
        --netns /var/run/netns/<vm-netns> \
        --chroot-base-dir /path/to/chroot \
        --new-pid-ns \
        --daemonize \
-       --api-sock /path/to/firecracker.socket
+       -- --api-sock /run/firecracker.socket
 ```
 
-## Network Mode Selection
+## Network Attachment
 
-| Mode | Setup | Isolation Property |
-|------|-------|-------------------|
-| TAP (user-mode via jailer) | Host creates TAP, passes FD to jailer; jailer configures guest MAC/IP | Guest isolated by host netns + iptables. Requires NET_ADMIN on host for TAP creation. |
-| No network | Omit network interface config | Fully offline. Use for air-gapped workloads. |
+For offline workloads, omit virtual NICs and review other guest-to-host
+channels separately. If networking is authorized, the Firecracker
+`network-interfaces` configuration names the host TAP via `host_dev_name`;
+jailer `--netns` joins an existing namespace. Neither option establishes
+an egress policy. Verify the approved host-side boundary separately.
 
-Firecracker does not provide a built-in SLIRP/user-mode stack. Network
-isolation is enforced by the host: the TAP device lives in a dedicated
-netns, and host iptables/nftables rules control forwarding. The guest
-cannot modify these rules.
+## Disk Images
 
-### Minimal Network Setup (Host Side)
-
-```bash
-# Create dedicated netns
-ip netns add vm-<id>
-
-# Create TAP in netns
-ip -n vm-<id> tuntap add dev tap0 mode tap
-ip -n vm-<id> addr add 172.16.0.1/30 dev tap0
-ip -n vm-<id> link set dev tap0 up
-
-# Enable forwarding + NAT in netns (if outbound authorized)
-ip -n vm-<id> route add default via <host-gateway>
-# Host-side iptables in netns controls egress
-```
-
-Pass `--netns /var/run/netns/vm-<id>` to jailer. The Firecracker API
-`network-interfaces` configuration references the host-side TAP name.
-
-## Mounts and File Sharing
-
-- Root filesystem: virtio-block device (`/dev/vda`) backed by a read-only
-  ext4/squashfs image when possible. Set `is_read_only: true` in the
-  drives API for immutable roots.
-- Additional data: virtio-block or virtio-9p (via virtio-fs daemon on host).
-- **Never** share host directories directly. Use a dedicated, scoped disk
-  image or a virtio-fs mount with `security_model=mapped-xattr`.
-- Mount only required paths. No whole home, no `.git`, no credential sockets.
+Stage inputs in dedicated virtio-block disk images (`path_on_host`) and
+set `is_read_only: true` for input drives. Use separate task-owned images
+for writes. Follow [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts),
+[Git protection](filesystem-git-caches.md#git-protection), and [credential boundaries](../SKILL.md#mandatory-boundaries).
 
 ## Identity and Privilege
 
@@ -82,8 +60,8 @@ Pass `--netns /var/run/netns/vm-<id>` to jailer. The Firecracker API
   as `--uid`/`--gid` (non-root, typically 1000/1000 or dedicated IDs).
 - Use non-overlapping UID/GID maps per microVM when running multiple
   (`security.idmap.isolated` equivalent via distinct `--uid`/`--gid`).
-- API socket (`--api-sock`) is the only control path; keep it outside the
-  chroot and restrict its filesystem permissions (0600, owned by operator).
+- Restrict host access to the API socket. The `--api-sock` path passed to
+  Firecracker is interpreted inside the jail.
 
 ## Preflight Checks (Host)
 
@@ -92,7 +70,7 @@ Pass `--netns /var/run/netns/vm-<id>` to jailer. The Firecracker API
 - [ ] `/dev/userfaultfd` present (for snapshot/lazy-loading support)
 - [ ] Statically linked `firecracker` and `jailer` binaries match version
 - [ ] Target `--uid`/`--gid` exist and are unprivileged
-- [ ] Cgroup v2 hierarchy writable for `--cgroup` path
+- [ ] Configured cgroup v2 controllers and parent hierarchy are available
 - [ ] Network namespace creatable (`ip netns add` works)
 - [ ] Chroot base directory exists and is minimal (only required files)
 - [ ] API socket directory permissions 0700, owned by operator
@@ -103,7 +81,6 @@ Pass `--netns /var/run/netns/vm-<id>` to jailer. The Firecracker API
   `CONFIG_VIRTIO_BLK`, `CONFIG_VIRTIO_CONSOLE`, `CONFIG_SERIAL_8250`
 - [ ] Boot args: `console=ttyS0 reboot=k panic=1` (+ `keep_bootcon` on aarch64)
 - [ ] Rootfs: minimal ext4/squashfs image, read-only where possible
-- [ ] Guest SSH key injected at build time; no runtime credential injection
 - [ ] Guest runs workload as non-root user
 
 ## Container-in-VM
@@ -111,22 +88,25 @@ Pass `--netns /var/run/netns/vm-<id>` to jailer. The Firecracker API
 Firecracker microVMs commonly run containerd (via firecracker-containerd)
 or Kubernetes (via Kata Containers). The container isolation boundary is
 **inside** the microVM. Apply container sandbox rules (linux-containers.md)
-inside the guest. The microVM's host-enforced network namespace and
-iptables rules apply to all container traffic; configure container CNI
-plugins to respect the host-side policy.
+inside the guest. Verify guest container networking and the VM's host-side
+network boundary separately.
 
 ## Cleanup
 
-- `jailer --id <id> --exec-file ...` cleanup: send `InstanceStop` via API,
-  then remove the chroot directory, TAP device, netns, and cgroup.
-- Remove only task-created resources: API socket, log file, disk images,
-  netns, cgroup.
-- Do not run broad `firecracker-containerd` or `containerd` prune against
-  shared state.
+Use the approved supervisor to stop the microVM before releasing its jail,
+API socket, TAP, namespace, or cgroup. Follow [Caches and outputs](filesystem-git-caches.md#caches-outputs).
+
+## Targeted Read-Only Inspection
+
+For the named microVM, review only the relevant jailer launch settings:
+chroot, process identity, cgroup, network attachment, and local boot media.
+Check ownership and access on its specific control socket without sending
+requests. Static review is not a dry run or proof of enforcement.
 
 ## Sources
 
 - [Firecracker Jailer Documentation](https://github.com/firecracker-microvm/firecracker/blob/main/docs/jailer.md)
 - [Firecracker Getting Started](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md)
+- [Firecracker block devices](https://github.com/firecracker-microvm/firecracker/blob/main/docs/block.md)
 - [Firecracker Design - Sandboxing](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md)
-- [Firecracker Jailer Source - Device Setup](https://github.com/firecracker-microvm/firecracker/blob/main/src/jailer/src/env.rs)
+- [VM guest images](vm-guest-images.md)

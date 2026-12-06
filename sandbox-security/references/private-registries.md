@@ -7,3 +7,5 @@
 - Keep private package coordinates and repository metadata away from public advisory services. Use approved internal/local evidence instead.
 - Remove the credential before build/test execution. Reuse an existing approved binding; seek approval only for a new scope or required gate.
 - Runtime image pulls may use the approved runtime credential provider; the workload does not need that credential or the runtime socket.
+
+Use the approved binding record and workload launch settings as evidence. Do not query credential stores, retrieve Secret objects, or pull or launch an image merely to check a binding.

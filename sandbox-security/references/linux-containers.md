@@ -59,9 +59,8 @@ docker run --rm \
 
 - Replace the smoke command with the reviewed task command. Preserve
   capability dropping, no-new-privileges, and the scoped mount set.
-- Prefer a separate writable output directory or task-owned volume over
-  making all inputs writable. Protect `.git` separately if the source
-  workspace needs write access.
+- Adapt bind mounts using [Filesystem mounts](filesystem-git-caches.md#filesystem-mounts) and
+  [Git protection](filesystem-git-caches.md#git-protection). See [credential boundaries](../SKILL.md#mandatory-boundaries).
 - Omit `--network=none` only for an authorized network operation. Do not
   use host networking. A normal outbound network is not an egress allowlist.
 - Omit `--read-only` only when dedicated writable paths are insufficient.
@@ -72,11 +71,26 @@ docker run --rm \
   environment. Do not rebuild cgroup or firewall configuration for a test.
 - Retain `--pull=never` for offline local-image execution. Container
   network settings do not prevent the daemon from fetching an image.
-- Remove only task-created containers and volumes after their last use;
-  do not run broad prune/cleanup against shared runtime state.
+- The templates use `--rm` for container removal. See [Caches and outputs](filesystem-git-caches.md#caches-outputs) for retained volumes and outputs.
+
+## Targeted Read-Only Inspection
+
+For one existing container in the approved context, read the configured
+privileged and read-only-root flags without starting the container:
+
+```sh
+podman container inspect --format '{{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}}' "$CONTAINER_NAME_OR_ID"
+docker container inspect --format '{{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}}' "$CONTAINER_NAME_OR_ID"
+```
+
+These flags are configuration evidence only. They do not prove enforcement
+or tell you whether separate mounts are writable. Reuse trusted launch and
+runtime evidence for the controls required by the task.
 
 ## Sources
 
 - [Podman run](https://docs.podman.io/en/stable/markdown/podman-run.1.html)
+- [Podman container inspect](https://docs.podman.io/en/stable/markdown/podman-container-inspect.1.html)
 - [Docker run](https://docs.docker.com/engine/containers/run/)
+- [Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
 - [Docker user namespaces](https://docs.docker.com/engine/security/userns-remap/)
